@@ -228,7 +228,11 @@ BuildRequires: python3-setuptools
     end
 
     -- For the banner
-    table.insert(deps, 'figlet')
+    -- Optional: xen/build.mk falls back to a plain-text banner without it,
+    -- and figlet is EPEL-only, which has no riscv64.
+    if rpm.expand("%{_arch}") ~= "riscv64" then
+        table.insert(deps, 'figlet')
+    end
 
     -- For Kconfig
     table.insert(deps, 'bison')
