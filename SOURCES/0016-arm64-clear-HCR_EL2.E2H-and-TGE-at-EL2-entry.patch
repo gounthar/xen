@@ -1,0 +1,63 @@
+From 52996b22695479640a17236a5097374deb9b4675 Mon Sep 17 00:00:00 2001
+From: Bruno Verachten <gounthar@gmail.com>
+Date: Sun, 20 Dec 2026 17:22:19 +0100
+Subject: [PATCH] arm64: clear HCR_EL2.E2H and TGE at EL2 entry
+
+Some firmware enters Xen with HCR_EL2.E2H set. Xen uses the non-VHE EL2
+layout, where TCR_EL2 is encoded differently, so turning the MMU on
+faults with no message.
+
+Clear E2H and TGE while the MMU is still off, on the boot CPU and on
+each secondary CPU. If E2H cannot be cleared (VHE-only CPU), print a
+message and stop.
+
+Signed-off-by: Bruno Verachten <gounthar@gmail.com>
+---
+ xen/arch/arm/arm64/head.S | 23 ++++++++++++++++++++++-
+ 1 file changed, 22 insertions(+), 1 deletion(-)
+
+diff --git a/xen/arch/arm/arm64/head.S b/xen/arch/arm/arm64/head.S
+index 72c7b24..55861f3 100644
+--- a/xen/arch/arm/arm64/head.S
++++ b/xen/arch/arm/arm64/head.S
+@@ -311,7 +311,7 @@ END(init_secondary)
+  * This function will never return when the CPU is booted in another mode
+  * than Hypervisor mode.
+  *
+- * Clobbers x0 - x5
++ * Clobbers x0 - x5 (and x17 with the bounded early UART wait)
+  */
+ FUNC_LOCAL(check_cpu_mode)
+         PRINT_ID("- Current EL ")
+@@ -323,7 +323,28 @@ FUNC_LOCAL(check_cpu_mode)
+         cmp   x5, #PSR_MODE_EL2t
+         ccmp  x5, #PSR_MODE_EL2h, #0x4, ne
+         b.ne  1f /* No */
++
++        /*
++         * Some firmware hands over with HCR_EL2.E2H=1 (VHE, EL2&0 regime).
++         * Xen runs in the nVHE EL2 regime: with E2H still set, the TCR_EL2
++         * layout differs and turning the MMU on faults with no message.
++         * Clear E2H and TGE together while the MMU is still off (this runs
++         * on the boot CPU and on each secondary CPU, before cpu_init).
++         * On a VHE-only CPU E2H is RES1 and cannot be cleared: say so.
++         */
++        mrs   x0, HCR_EL2
++        mov   x1, #(1 << 27)         /* HCR_EL2.TGE */
++        orr   x1, x1, #(1 << 34)     /* HCR_EL2.E2H */
++        bic   x0, x0, x1
++        msr   HCR_EL2, x0
++        isb
++        mrs   x0, HCR_EL2
++        tst   x0, #(1 << 34)
++        b.ne  2f
+         ret
++2:
++        PRINT_ID("- HCR_EL2.E2H cannot be cleared (VHE-only CPU) -\r\n")
++        b fail
+ 1:
+         /* OK, we're boned. */
+         PRINT_ID("- Xen must be entered in NS EL2 mode -\r\n")
+-- 
+2.47.3
+

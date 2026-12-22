@@ -212,6 +212,8 @@ Patch2011: 0011-Initialize-rambase-on-ARM.patch
 Patch2012: 0012-xen-arm-report-proper-GIC-version-via-XEN_DOMCTL_get.patch
 Patch2013: 0013-tools-xenguest-create-a-guest-device-tree-for-ARM-do.patch
 Patch2014: 0014-xen-arm-expose-host-SMBIOS-tables-to-the-ACPI-hardwa.patch
+Patch2015: 0015-arm64-pl011-bound-the-early-UART-busy-wait.patch
+Patch2016: 0016-arm64-clear-HCR_EL2.E2H-and-TGE-at-EL2-entry.patch
 
 ExclusiveArch: %{x86_64} %{arm64}
 
