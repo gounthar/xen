@@ -1,0 +1,148 @@
+From e4a613f208e197fcbd922b14671a417e4bbc15f9 Mon Sep 17 00:00:00 2001
+From: Bruno Verachten <gounthar@gmail.com>
+Date: Sun, 20 Dec 2026 17:22:27 +0100
+Subject: [PATCH 2/3] arm64: share an early UART dead flag across CPUs and
+ print paths
+
+Signed-off-by: Bruno Verachten <gounthar@gmail.com>
+---
+ xen/arch/arm/arm64/debug-pl011.inc | 21 ++++++++++++++----
+ xen/arch/arm/arm64/debug.S         | 34 +++++++++---------------------
+ xen/arch/arm/arm64/head.S          |  3 +++
+ 3 files changed, 30 insertions(+), 28 deletions(-)
+
+diff --git a/xen/arch/arm/arm64/debug-pl011.inc b/xen/arch/arm/arm64/debug-pl011.inc
+index dd0ff0b..bd175a0 100644
+--- a/xen/arch/arm/arm64/debug-pl011.inc
++++ b/xen/arch/arm/arm64/debug-pl011.inc
+@@ -42,18 +42,31 @@
+ /*
+  * The wait is bounded: if the UART is not at CONFIG_EARLY_UART_BASE_ADDRESS
+  * (wrong address for this board), BUSY may never clear and Xen would hang
+- * silently.  After ~1M polls give up on this character and go on, so a wrong
+- * address costs a delay and lost early messages, not a hang.
+- * Clobbers x17 (IP1, free in early boot and caller-saved for C callers).
++ * silently.  After ~1M polls the UART is declared dead: the flag
++ * early_uart_dead is set (and cleaned to memory, so CPUs running with the
++ * MMU off see it) and every later call returns at once.
++ * On exit x17 == 0 means "do not transmit".
++ * Clobbers x16, x17 (IP0/IP1: free in early boot, caller-saved for C).
+  */
+ .macro early_uart_ready xb, c
++        adr_l x16, early_uart_dead
++        ldrb  w17, [x16]
++        cbnz  w17, 97f               /* Already dead: skip */
+         mov   x17, #0x100000
+ 98:
+         subs  x17, x17, #1
+-        b.eq  99f                    /* Timed out: give up waiting */
++        b.eq  96f                    /* Timed out */
+         PL011_LDRH  w\c, [\xb, #FR]  /* <- UARTFR (Flag register) */
+         tst   w\c, #BUSY             /* Check BUSY bit */
+         b.ne  98b                    /* Wait for the UART to be ready */
++        b     99f                    /* Ready, x17 != 0 */
++96:
++        mov   w17, #1
++        strb  w17, [x16]
++        dc    civac, x16
++        dsb   sy
++97:
++        mov   x17, #0
+ 99:
+ .endm
+ 
+diff --git a/xen/arch/arm/arm64/debug.S b/xen/arch/arm/arm64/debug.S
+index 6cca517..36ff579 100644
+--- a/xen/arch/arm/arm64/debug.S
++++ b/xen/arch/arm/arm64/debug.S
+@@ -23,49 +23,35 @@
+ #include CONFIG_EARLY_PRINTK_INC
+ #endif
+ 
++/* Set once the early UART has timed out; read with the MMU on or off. */
++        .pushsection .data.early_uart, "aw"
++        .balign 64
++        .globl early_uart_dead
++early_uart_dead:
++        .byte 0
++        .balign 64
++        .popsection
++
+ /*
+  * Print a character on the UART - this function is called by C
+  * x0: character to print
+  */
+-/*
+- * Once one wait has timed out (x17 == 0 after early_uart_ready), the early
+- * UART is taken as absent and later calls return at once, so a wrong
+- * CONFIG_EARLY_UART_BASE_ADDRESS costs one timeout, not one per character.
+- * Only used from C, with the MMU on, so a flag in .data is safe here.
+- */
+ FUNC(early_putch)
+-        adr_l x15, early_uart_dead
+-        ldrb  w16, [x15]
+-        cbnz  w16, 1f
+         ldr   x15, =EARLY_UART_VIRTUAL_ADDRESS
+         early_uart_ready x15, 1
+-        cbz   x17, 2f
++        cbz   x17, 1f                /* Early UART dead: print nothing */
+         early_uart_transmit x15, w0
+ 1:
+         ret
+-2:
+-        adr_l x15, early_uart_dead
+-        mov   w16, #1
+-        strb  w16, [x15]
+-        ret
+ END(early_putch)
+ 
+ /* Flush the UART - this function is called by C */
+ FUNC(early_flush)
+-        adr_l x15, early_uart_dead
+-        ldrb  w16, [x15]
+-        cbnz  w16, 1f
+         ldr   x15, =EARLY_UART_VIRTUAL_ADDRESS  /* x15 := VA UART base address */
+         early_uart_ready x15, 1
+-1:
+         ret
+ END(early_flush)
+ 
+-        .data
+-early_uart_dead:
+-        .byte 0
+-        .text
+-
+ /*
+  * Local variables:
+  * mode: ASM
+diff --git a/xen/arch/arm/arm64/head.S b/xen/arch/arm/arm64/head.S
+index 55861f3..f5b4718 100644
+--- a/xen/arch/arm/arm64/head.S
++++ b/xen/arch/arm/arm64/head.S
+@@ -479,6 +479,7 @@ END(init_uart)
+  */
+ FUNC(asm_puts)
+         early_uart_ready x23, 1
++        cbz   x17, 1f                /* Early UART dead: print nothing */
+         ldrb  w1, [x0], #1           /* Load next char */
+         cbz   w1, 1f                 /* Exit on nul */
+         early_uart_transmit x23, w1
+@@ -499,6 +500,7 @@ FUNC(asm_putn)
+         mov   x3, #16
+ 1:
+         early_uart_ready x23, 2
++        cbz   x17, 2f                /* Early UART dead: print nothing */
+         and   x2, x0, #(0xf<<60)     /* Mask off the top nybble */
+         lsr   x2, x2, #60
+         ldrb  w2, [x1, x2]           /* Convert to a char */
+@@ -506,6 +508,7 @@ FUNC(asm_putn)
+         lsl   x0, x0, #4             /* Roll it through one nybble at a time */
+         subs  x3, x3, #1
+         b.ne  1b
++2:
+         ret
+ END(asm_putn)
+ 
+-- 
+2.47.3
+

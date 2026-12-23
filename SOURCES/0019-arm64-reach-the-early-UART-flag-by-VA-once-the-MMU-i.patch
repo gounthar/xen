@@ -1,0 +1,36 @@
+From dfcf7d1b4099682a26fa9939189d6d3c6e5a49e9 Mon Sep 17 00:00:00 2001
+From: Bruno Verachten <gounthar@gmail.com>
+Date: Sun, 20 Dec 2026 17:22:27 +0100
+Subject: [PATCH 3/3] arm64: reach the early UART flag by VA once the MMU is on
+
+Signed-off-by: Bruno Verachten <gounthar@gmail.com>
+---
+ xen/arch/arm/arm64/debug-pl011.inc | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/xen/arch/arm/arm64/debug-pl011.inc b/xen/arch/arm/arm64/debug-pl011.inc
+index bd175a0..e06ab0a 100644
+--- a/xen/arch/arm/arm64/debug-pl011.inc
++++ b/xen/arch/arm/arm64/debug-pl011.inc
+@@ -49,7 +49,18 @@
+  * Clobbers x16, x17 (IP0/IP1: free in early boot, caller-saved for C).
+  */
+ .macro early_uart_ready xb, c
++        /*
++         * MMU off: use the physical address (PC-relative).  MMU on: use the
++         * link-time virtual address, which is mapped even while running from
++         * the identity map (the identity map covers only .text.idmap).
++         */
++        mrs   x16, SCTLR_EL2
++        tbz   x16, #0, 95f           /* SCTLR_EL2.M == 0: MMU off */
++        ldr   x16, =early_uart_dead
++        b     94f
++95:
+         adr_l x16, early_uart_dead
++94:
+         ldrb  w17, [x16]
+         cbnz  w17, 97f               /* Already dead: skip */
+         mov   x17, #0x100000
+-- 
+2.47.3
+

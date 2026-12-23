@@ -214,6 +214,9 @@ Patch2013: 0013-tools-xenguest-create-a-guest-device-tree-for-ARM-do.patch
 Patch2014: 0014-xen-arm-expose-host-SMBIOS-tables-to-the-ACPI-hardwa.patch
 Patch2015: 0015-arm64-pl011-bound-the-early-UART-busy-wait.patch
 Patch2016: 0016-arm64-clear-HCR_EL2.E2H-and-TGE-at-EL2-entry.patch
+Patch2017: 0017-arm64-stop-early-printk-after-the-first-UART-timeout.patch
+Patch2018: 0018-arm64-share-an-early-UART-dead-flag-across-CPUs-and-.patch
+Patch2019: 0019-arm64-reach-the-early-UART-flag-by-VA-once-the-MMU-i.patch
 
 ExclusiveArch: %{x86_64} %{arm64}
 
