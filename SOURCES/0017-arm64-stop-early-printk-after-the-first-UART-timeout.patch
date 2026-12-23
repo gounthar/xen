@@ -1,0 +1,63 @@
+From 93d622cf3cfb47aa09b266c9dda51374e57a9980 Mon Sep 17 00:00:00 2001
+From: Bruno Verachten <gounthar@gmail.com>
+Date: Sun, 20 Dec 2026 17:22:26 +0100
+Subject: [PATCH 1/3] arm64: stop early printk after the first UART timeout
+
+Signed-off-by: Bruno Verachten <gounthar@gmail.com>
+---
+ xen/arch/arm/arm64/debug.S | 25 +++++++++++++++++++++++++
+ 1 file changed, 25 insertions(+)
+
+diff --git a/xen/arch/arm/arm64/debug.S b/xen/arch/arm/arm64/debug.S
+index c3d02c3..6cca517 100644
+--- a/xen/arch/arm/arm64/debug.S
++++ b/xen/arch/arm/arm64/debug.S
+@@ -27,20 +27,45 @@
+  * Print a character on the UART - this function is called by C
+  * x0: character to print
+  */
++/*
++ * Once one wait has timed out (x17 == 0 after early_uart_ready), the early
++ * UART is taken as absent and later calls return at once, so a wrong
++ * CONFIG_EARLY_UART_BASE_ADDRESS costs one timeout, not one per character.
++ * Only used from C, with the MMU on, so a flag in .data is safe here.
++ */
+ FUNC(early_putch)
++        adr_l x15, early_uart_dead
++        ldrb  w16, [x15]
++        cbnz  w16, 1f
+         ldr   x15, =EARLY_UART_VIRTUAL_ADDRESS
+         early_uart_ready x15, 1
++        cbz   x17, 2f
+         early_uart_transmit x15, w0
++1:
++        ret
++2:
++        adr_l x15, early_uart_dead
++        mov   w16, #1
++        strb  w16, [x15]
+         ret
+ END(early_putch)
+ 
+ /* Flush the UART - this function is called by C */
+ FUNC(early_flush)
++        adr_l x15, early_uart_dead
++        ldrb  w16, [x15]
++        cbnz  w16, 1f
+         ldr   x15, =EARLY_UART_VIRTUAL_ADDRESS  /* x15 := VA UART base address */
+         early_uart_ready x15, 1
++1:
+         ret
+ END(early_flush)
+ 
++        .data
++early_uart_dead:
++        .byte 0
++        .text
++
+ /*
+  * Local variables:
+  * mode: ASM
+-- 
+2.47.3
+
